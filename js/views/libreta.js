@@ -35,7 +35,9 @@ function renglonesLibreta(periodo) {
         cuotas[k].entra += m.entra;
         return;
       }
-      filas.push({ fecha: m.fecha, cuenta: id, concepto: m.concepto, categoria: m.categoria || '', entra: m.entra, sale: m.sale, tipo: m.tipo, folio: m.folio, id: m.id });
+      var g = m.tipo === 'egreso' ? CC.Store.gasto(m.id) : null;
+      filas.push({ fecha: m.fecha, cuenta: id, concepto: m.concepto, categoria: m.categoria || '', entra: m.entra, sale: m.sale, tipo: m.tipo, folio: m.folio, id: m.id,
+        porFirmar: !!(g && g.porFirmar), firmadoPapel: g ? g.firmadoPapel || '' : '' });
     });
   });
   filas.forEach(function (f) {
@@ -58,12 +60,90 @@ function nombreCuentaCorto(id) {
   return c ? c.nombre : id;
 }
 
+/**
+ * Abre el recibo listo para imprimir, para que lo firmen en papel en ese momento.
+ * En la computadora sale el cuadro de imprimir; en el celular se abre el PDF en
+ * otra pestaña (la ventana se pide al tocar el botón, si no el navegador la bloquea).
+ */
+function imprimirRecibo(promesa, ventana) {
+  return promesa.then(function (r) {
+    var url = URL.createObjectURL(r.doc.archivo(r.nombre));
+    if (ventana) { ventana.location.href = url; return r; }
+    var viejo = document.getElementById('marcoImprimir');
+    if (viejo) viejo.remove();
+    var marco = document.createElement('iframe');
+    marco.id = 'marcoImprimir';
+    marco.title = 'Recibo para imprimir';
+    marco.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+    marco.onload = function () {
+      setTimeout(function () {
+        try { marco.contentWindow.focus(); marco.contentWindow.print(); }
+        catch (e) { r.doc.descargar(r.nombre); CC.ui.toast('No se pudo abrir para imprimir; se descargó el recibo', 'warn'); }
+      }, 350);
+    };
+    marco.src = url;
+    document.body.appendChild(marco);
+    return r;
+  }).catch(function (err) {
+    if (ventana) ventana.close();
+    CC.ui.toast((err && err.message) || 'No se pudo hacer el recibo', 'crit');
+  });
+}
+
+function esCelular() {
+  return window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+}
+
+/** Ya firmaron el recibo en papel: se le toma foto (si quieren) y se guarda con el egreso. */
+function yaFirmo(gastoId) {
+  var g = CC.Store.gasto(gastoId);
+  if (!g) return;
+  var fol = 'E-' + String(g.folioE || 0).padStart(4, '0');
+  var foto = null;
+  CC.ui.modal('Recibo ' + fol + ' firmado',
+    '<p class="field__hint" style="margin-bottom:12px">Tómale foto al recibo ya firmado y se guarda junto con el egreso. ' +
+    'Si no hay cámara a la mano, guárdalo sin foto: el papel firmado se archiva como siempre.</p>' +
+    '<label class="dropfoto" for="fFoto">' + CC.ui.icono('recibos') + '<span>Tomar foto del recibo firmado</span><small>opcional</small></label>' +
+    '<input type="file" id="fFoto" accept="image/*" capture="environment" hidden><div id="fPrev"></div>' +
+    '<div class="formactions"><button type="button" class="btn btn--ghost" id="fCerrar">Cerrar</button>' +
+    '<button type="button" class="btn" id="fOk">Ya firmó, guardar</button></div>',
+    function (cuerpo) {
+      var q = function (id) { return cuerpo.querySelector('#' + id); };
+      q('fCerrar').onclick = CC.ui.cerrarModal;
+      q('fFoto').onchange = function () {
+        var f = q('fFoto').files && q('fFoto').files[0];
+        if (!f) return;
+        CC.Archivos.comprimir(f, 1400, 0.72).then(function (d) {
+          foto = d;
+          q('fPrev').innerHTML = '<img src="' + d + '" alt="Recibo firmado" style="max-width:100%;max-height:260px;border-radius:8px;margin-top:10px;display:block">';
+        }, function () { CC.ui.toast('No se pudo leer la foto', 'crit'); });
+      };
+      q('fOk').onclick = function () {
+        q('fOk').disabled = true;
+        (foto ? CC.Archivos.guardar(foto, 'foto') : Promise.resolve(null)).then(function (fotoId) {
+          var cambios = { porFirmar: false, firmadoPapel: CC.per.hoyISO() };
+          if (fotoId) cambios.fotoId = fotoId;
+          CC.Store.actualizarGasto(g.id, cambios);
+          CC.ui.cerrarModal();
+          CC.ui.toast('Recibo ' + fol + ' firmado y guardado' + (foto && !fotoId ? ', pero la foto no se pudo guardar' : ''), foto && !fotoId ? 'warn' : 'good');
+          CC.redibujar();
+        });
+      };
+    });
+}
+
 /** La categoría del egreso: la que se parezca al concepto, o "Otros gastos". */
 function categoriaDe(concepto) {
-  var t = concepto.toLowerCase();
+  var limpio = function (x) { return String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+  var t = limpio(concepto);
+  var palabras = t.split(/[^a-z0-9]+/).filter(Boolean);
   var cat = CC.Store.categorias().filter(function (c) {
-    var n = c.nombre.toLowerCase();
-    return t.indexOf(n) >= 0 || n.indexOf(t) >= 0;
+    var n = limpio(c.nombre);
+    if (t.indexOf(n) >= 0 || n.indexOf(t) >= 0) return true;
+    // "jardinero" es Jardinería, "vigilante" es Vigilancia: se compara el principio de cada palabra
+    return n.split(/[^a-z0-9]+/).some(function (w) {
+      return w.length >= 5 && palabras.some(function (p) { return p.slice(0, 5) === w.slice(0, 5); });
+    });
   })[0];
   return cat ? cat.nombre : 'Otros gastos';
 }
@@ -116,7 +196,10 @@ CC.vistas.libreta = {
           '<td class="mono">' + esc(CC.fmt.fechaCorta(f.fecha)) + '</td>' +
           '<td>' + (f.folio && f.id ? '<button type="button" class="hoja__folio" data-recibo="' + esc(f.tipo + '|' + f.id) + '" title="Bajar el recibo ' + esc(f.folio) + '">' + esc(f.folio) + '</button>'
             : f.tipo === 'cuota' ? '<a class="hoja__folio hoja__folio--link" href="#/cobranza" title="Cada casa tiene su recibo en Cobranza">P-…</a>' : '') + '</td>' +
-          '<td>' + esc(f.concepto) + (f.categoria ? ' <span class="muted">· ' + esc(f.categoria) + '</span>' : '') + '</td>' +
+          '<td>' + esc(f.concepto) + (f.categoria ? ' <span class="muted">· ' + esc(f.categoria) + '</span>' : '') +
+          (f.porFirmar ? ' <span class="hoja__firma"><span class="pill pill--warn">Falta firma</span>' +
+            '<button type="button" class="btn btn--sm btn--soft noprint" data-yafirmo="' + esc(f.id) + '">Ya firmó</button></span>'
+            : f.firmadoPapel ? ' <span class="hoja__firmado" title="Firmado el ' + esc(CC.fmt.fechaCorta(f.firmadoPapel)) + '">✓ firmado</span>' : '') + '</td>' +
           (todo ? '<td class="muted">' + esc(nombreCuentaCorto(f.cuenta)) + '</td>' : '') +
           '<td class="r hoja__entra">' + (f.entra ? esc(m2(f.entra)) : '') + '</td>' +
           '<td class="r hoja__sale">' + (f.sale ? esc(m2(f.sale)) : '') + '</td>' +
@@ -129,7 +212,8 @@ CC.vistas.libreta = {
 
     out.push('<p class="field__hint libreta__nota">Las cuotas de las casas se suman solas desde Cobranza. ' +
       (todo ? 'Los traspasos entre el banco y la caja chica no cuentan como ingreso ni egreso. ' : '') +
-      'Cada renglón que se agrega saca solo su recibo foliado (I- si entra, E- si sale); toca el folio para volver a bajarlo.</p>');
+      'Cada renglón que se agrega saca solo su recibo foliado para imprimir (I- si entra, E- si sale). En los egresos, cuando lo firmen, toca «Ya firmó». ' +
+      'Toca el folio para volver a bajar el recibo.</p>');
     return out.join('');
   },
 
@@ -145,6 +229,9 @@ CC.vistas.libreta = {
           : p[0] === 'traspaso' ? C.polizaTraspaso(p[1]) : C.reciboPago(p[1]);
         C.descargar(doc);
       };
+    });
+    raiz.querySelectorAll('[data-yafirmo]').forEach(function (b) {
+      b.onclick = function () { yaFirmo(b.getAttribute('data-yafirmo')); };
     });
     var q = function (id) { return raiz.querySelector('#' + id); };
     // Escribir en Entra borra Sale y al revés: un renglón es una cosa o la otra
@@ -164,6 +251,8 @@ CC.vistas.libreta = {
         CC.ui.toast('En la caja chica solo hay ' + CC.fmt.money2(CC.Model.saldoCuenta('caja')) + '. Ponlo en Banco o haz un traspaso.', 'crit');
         return;
       }
+      // en el celular la pestaña del recibo se abre ya, mientras se toca el botón
+      var ventana = esCelular() ? window.open('', '_blank') : null;
       var quien = CC.Sesion.usuario() ? CC.Sesion.usuario().nombre : 'Administración';
       var nombre = q('lQuien').value.trim();
       try {
@@ -171,19 +260,21 @@ CC.vistas.libreta = {
           var g = CC.Store.agregarGasto({
             periodo: CC.per.de(fecha), fecha: fecha, fechaPago: fecha, categoria: categoriaDe(concepto), concepto: concepto,
             proveedor: nombre, autorizo: quien, monto: sale, metodo: cuenta === 'caja' ? 'Efectivo' : 'Transferencia', cuenta: cuenta,
-            referencia: '', estado: 'pagado', nota: 'Capturado en Ingresos y egresos', recibo: false, identificacion: ''
+            referencia: '', estado: 'pagado', nota: 'Capturado en Ingresos y egresos', recibo: false, identificacion: '',
+            porFirmar: true
           });
-          CC.Comprobantes.descargar(CC.Comprobantes.reciboEgreso(g.id), true);
-          CC.ui.toast('Egreso E-' + String(g.folioE).padStart(4, '0') + ' agregado; recibo descargado', 'good');
+          imprimirRecibo(CC.Comprobantes.reciboEgreso(g.id), ventana);
+          CC.ui.toast('Egreso E-' + String(g.folioE).padStart(4, '0') + ' agregado: imprime el recibo para que lo firmen', 'good');
         } else {
           var i = CC.Store.agregarIngreso({
             fecha: fecha, concepto: concepto, nombre: nombre, unidadId: null, monto: entra,
             metodo: cuenta === 'caja' ? 'Efectivo' : 'Transferencia', cuenta: cuenta, referencia: '', categoria: concepto
           });
-          CC.Comprobantes.descargar(CC.Comprobantes.reciboIngreso(i.id), true);
-          CC.ui.toast('Ingreso I-' + String(i.folio).padStart(4, '0') + ' agregado; recibo descargado', 'good');
+          imprimirRecibo(CC.Comprobantes.reciboIngreso(i.id), ventana);
+          CC.ui.toast('Ingreso I-' + String(i.folio).padStart(4, '0') + ' agregado; recibo listo para imprimir', 'good');
         }
       } catch (err) {
+        if (ventana) ventana.close();
         CC.ui.toast(err && err.message ? err.message : 'No se pudo guardar', 'crit');
       }
     };

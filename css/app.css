@@ -876,3 +876,5 @@ input.num,select.num{font-family:var(--f-mono)}
 .hoja__folio{font-family:var(--f-mono);font-size:12px;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .libreta__nota{margin-top:10px}
 @media print{.hoja{border:0}.hoja thead th{position:static}}
+.hoja__firma{display:inline-flex;align-items:center;gap:6px;margin-left:6px;white-space:nowrap}
+.hoja__firmado{margin-left:6px;font-size:11px;color:var(--good);white-space:nowrap}
