@@ -847,3 +847,32 @@ input.num,select.num{font-family:var(--f-mono)}
   .bitacora__marca::before,.bitacora__marca::after{display:none}
   .bitacora__item{grid-template-columns:minmax(0,1fr)}
 }
+
+/* ---------- Ingresos y egresos: una hoja como de Excel (17-dic, Villas Cádiz) ---------- */
+.libreta__tabs{margin-bottom:14px}
+.hoja{margin-top:16px;border:1px solid var(--rule-2);border-radius:var(--r-md);overflow:auto;background:var(--surface)}
+.hoja table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+.hoja th,.hoja td{border:1px solid var(--rule);padding:6px 10px;vertical-align:middle;white-space:nowrap}
+.hoja td:nth-child(4){white-space:normal;min-width:240px}
+.hoja thead th{background:var(--surface-2);font-weight:600;font-size:12px;color:var(--ink-2);text-align:left;position:sticky;top:0;z-index:1}
+.hoja .r{text-align:right;font-family:var(--f-mono)}
+.hoja .hoja__n{width:36px;text-align:center;background:var(--surface-2);color:var(--muted);font-size:11px;font-family:var(--f-mono)}
+.hoja tbody tr:not(.hoja__captura):hover td:not(.hoja__n){background:var(--accent-soft)}
+.hoja .hoja__entra{color:var(--good)}
+.hoja .hoja__sale{color:var(--crit)}
+.hoja__ini td{color:var(--ink-2);font-style:italic}
+.hoja__tras td{color:var(--muted)}
+.hoja tfoot td{font-weight:700;background:var(--surface-2);border-top:2px solid var(--ink)}
+.hoja__captura td{background:var(--accent-soft);padding:5px 6px}
+.hoja__in{width:100%;min-width:0;border:1px solid var(--rule-2);border-radius:6px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px;padding:6px 8px}
+.hoja__in:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.hoja__in.r{text-align:right;min-width:104px}
+.hoja__dos{display:flex;flex-wrap:wrap;gap:6px}
+.hoja__dos .hoja__in:first-child{flex:2 1 190px}
+.hoja__dos .hoja__in:last-child{flex:1 1 150px}
+.hoja__captura input[type=date]{width:142px}
+.hoja__captura select.hoja__in{min-width:116px}
+.hoja__auto{font-size:11px;color:var(--muted);font-style:italic}
+.hoja__folio{font-family:var(--f-mono);font-size:12px;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.libreta__nota{margin-top:10px}
+@media print{.hoja{border:0}.hoja thead th{position:static}}
